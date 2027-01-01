@@ -440,11 +440,17 @@ def drop_old_code_dir(value: str | None) -> str:
     return value
 
 
+#: the official tokenizer and config files of Qwen3.5-27B come with this node, as ComfyUI does for its text encoders
+BUNDLED_TOKENIZER = Path(__file__).resolve().parent / "text_encoders" / "qwen35_tokenizer"
+
+
 def find_tokenizer_dir(text_encoder_path: Path, code_dir: Path, override: str = "") -> Path:
-    """Locate Qwen3.5-27B tokenizer/config JSON directory (does NOT require BF16 shards)."""
+    """The folder with the tokenizer and config files of Qwen3.5-27B: ``override``, or the official files that come with this
+    node. Folders in the models folder are only for an installation without them."""
     candidates: list[Path] = []
     if override and override.strip():
         candidates.append(Path(override.strip()).expanduser())
+    candidates.append(BUNDLED_TOKENIZER)
     if text_encoder_path.is_dir():
         candidates.append(text_encoder_path)
     else:
@@ -461,7 +467,7 @@ def find_tokenizer_dir(text_encoder_path: Path, code_dir: Path, override: str = 
             return cand.resolve()
     raise FileNotFoundError(
         "Could not locate Qwen3.5-27B tokenizer/config JSON files. "
-        "Place config.json + tokenizer files in models/text_encoders/Qwen3.5-27B (or models/magi2/text_encoder) or run download_models.py."
+        f"They should be in {BUNDLED_TOKENIZER}: update or reinstall MAGI-2-ComfyUI."
     )
 
 

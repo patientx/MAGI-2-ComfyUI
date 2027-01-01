@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 
 MAIN_REPO = "Alissonerdx/MAGI-2-ComfyUI"
-QWEN_REPO = "Qwen/Qwen3.5-27B"
 TURBO_VAE_REPO = "sand-ai/MAGI-2-TurboVAED"
 EAR_VAE_REPO = "earlab/EAR_VAE"
 WAN_VAE_REPO = "Wan-AI/Wan2.2-TI2V-5B"
@@ -65,13 +64,11 @@ def _build_plan(
     if standard_layout:
         diff_dir = base / "diffusion_models"
         te_dir = base / "text_encoders"
-        tok_dir = te_dir / "Qwen3.5-27B"
         vae_dir = base / "vae"
     else:
         # Everything directly in one folder, as earlier versions of this script did for --dir
         diff_dir = base
         te_dir = base
-        tok_dir = base / "text_encoder"
         vae_dir = base
 
     if quant == "qtip":
@@ -208,14 +205,6 @@ def _build_plan(
         plan.extend([
             {
                 "kind": "snapshot",
-                "label": "Qwen3.5-27B tokenizer/config JSONs only (no BF16 shards)",
-                "repo_id": QWEN_REPO,
-                "allow_patterns": ["*.jinja", "*.json", "*.txt", "tokenizer.model"],
-                "ignore_patterns": ["*.safetensors", "*.safetensors.index.json", "*.bin"],
-                "local_dir": tok_dir,
-            },
-            {
-                "kind": "snapshot",
                 "label": "TurboVAED video decoder",
                 "repo_id": TURBO_VAE_REPO,
                 "local_dir": vae_dir / "turbo_vae",
@@ -317,7 +306,7 @@ def main() -> int:
         help="Another models folder, for example on a faster SSD. It gets the same folders as ComfyUI/models: diffusion_models, text_encoders, vae.",
     )
     ap.add_argument("--skip-text-encoder", action="store_true", help="Skip qwen3.5_27b_w4a8_int.safetensors.")
-    ap.add_argument("--skip-aux", action="store_true", help="Skip tokenizer JSONs, TurboVAED, EAR_VAE, and Wan2.2_VAE.pth.")
+    ap.add_argument("--skip-aux", action="store_true", help="Skip TurboVAED, EAR_VAE, and Wan2.2_VAE.pth.")
     ap.add_argument("--preview", action="store_true", help="Only download the small decoder for the moving preview (44 MB).")
     ap.add_argument("--profiles", action="store_true", help="Only download the experts profiles, such as anime (small files, for every model except Ternary).")
     ap.add_argument("--dry-run", action="store_true", help="Show what would be downloaded without touching the network.")

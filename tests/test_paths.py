@@ -54,6 +54,34 @@ def test_other_sizes_can_still_be_selected_by_name(root):
     assert paths.resolve_asset("text_encoder", other.name) == other
 
 
+def test_the_text_encoder_file_is_enough(root):
+    """Nobody has to download the tokenizer and config files."""
+    weights = root / "qwen3.5_27b_w4a8_int.safetensors"
+    weights.touch()
+    assert paths.find_tokenizer_dir(weights, root) == paths.BUNDLED_TOKENIZER
+
+
+def test_files_of_another_model_next_to_the_text_encoder_are_not_used(root):
+    weights = _tokenizer_dir(root / "encoders") / "qwen3.5_27b_w4a8_int.safetensors"
+    weights.touch()
+    assert paths.find_tokenizer_dir(weights, root) == paths.BUNDLED_TOKENIZER
+    mine = _tokenizer_dir(root / "mine")
+    assert paths.find_tokenizer_dir(weights, root, str(mine)) == mine
+
+
+def test_bundled_files_read_text_and_pictures():
+    transformers = pytest.importorskip("transformers")
+    image = pytest.importorskip("PIL.Image").new("RGB", (64, 64), "red")
+    config = transformers.AutoConfig.from_pretrained(str(paths.BUNDLED_TOKENIZER), local_files_only=True)
+    assert config.text_config.hidden_size == 5120
+    processor = transformers.AutoProcessor.from_pretrained(str(paths.BUNDLED_TOKENIZER), local_files_only=True)
+    content = [{"type": "image", "image": image}, {"type": "text", "text": "A fox in the snow"}]
+    text = processor.apply_chat_template([{"role": "user", "content": content}], tokenize=False)
+    out = processor(text=[text], images=[image], return_tensors="pt")
+    assert (out["input_ids"] == processor.tokenizer.convert_tokens_to_ids("<|image_pad|>")).any()
+    assert processor.tokenizer.decode(processor.tokenizer("A fox in the snow")["input_ids"]) == "A fox in the snow"
+
+
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a non-root POSIX user")
 def test_unreadable_folder_is_skipped(root):
     locked = root / "lost+found"

@@ -57,8 +57,7 @@ ComfyUI/models/
 │   ├── qtip_2bit_sharded/                     the model, the whole folder
 │   └── audio_latent_stats.safetensors
 ├── text_encoders/
-│   ├── qwen3.5_27b_w4a8_int.safetensors       reads the prompt
-│   └── Qwen3.5-27B/                           its tokenizer and config files
+│   └── qwen3.5_27b_w4a8_int.safetensors       reads the prompt
 ├── vae/
 │   ├── turbo_vae/                             makes the picture
 │   ├── ear_vae/                               makes the sound
@@ -99,9 +98,8 @@ Run these in the `ComfyUI` folder.
 # The model
 hf download Alissonerdx/MAGI-2-ComfyUI --include "qtip_2bit_sharded/*" "audio_latent_stats.safetensors" --local-dir models/diffusion_models
 
-# The text encoder and its tokenizer
+# The text encoder. One file: its tokenizer comes with the node
 hf download Alissonerdx/MAGI-2-ComfyUI qwen3.5_27b_w4a8_int.safetensors --local-dir models/text_encoders
-hf download Qwen/Qwen3.5-27B --include "*.jinja" "*.json" "*.txt" --exclude "*.safetensors.index.json" --local-dir models/text_encoders/Qwen3.5-27B
 
 # The decoders
 hf download sand-ai/MAGI-2-TurboVAED --local-dir models/vae/turbo_vae
