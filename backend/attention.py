@@ -349,6 +349,5 @@ def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
                 raise ValueError(f"Unknown attention mode {mode}")
             weight = torch.sigmoid(lse[0].float() - bias[:, None])
             y = y[0].float() * weight[..., None]
-            out[:rows, lo:hi].copy_(y.transpose(0, 1))
-            continue
+        out[:rows, lo:hi].copy_(y.transpose(0, 1))
     return out
