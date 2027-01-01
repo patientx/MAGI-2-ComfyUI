@@ -920,7 +920,7 @@ def _grouped_mm_triton(x: Tensor, w: Tensor, tile_table: Tensor, bm: int) -> Ten
 def _small_to_card(values: list, dtype: torch.dtype, device: torch.device) -> Tensor:
     """A short list on the card without waiting for the work queued there. The driver copies unpinned memory before
     the call returns, so the list may be freed at once."""
-    return torch.tensor(values, dtype=dtype).to(device, non_blocking=True)
+    return torch.tensor(values, dtype=dtype, pin_memory=device.type == "cuda").to(device, non_blocking=True)
 
 
 def _build_tile_table(counts: list[int], device: torch.device) -> tuple[Tensor, int]:

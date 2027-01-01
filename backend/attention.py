@@ -146,6 +146,63 @@ def without_flash(q, k, v, sinks, valid, rows=None):
     return out
 
 
+def _split_attn_with_lse(x: torch.Tensor, keys: torch.Tensor, values: torch.Tensor, chunk_kv: int = 1024):
+    """Split-KV online softmax attention + LSE (avoids large KV score allocations)."""
+    h, s_q, d = x.shape
+    s_k = keys.shape[1]
+    scale = d ** -0.5
+    q = x.float()
+    k = keys.float()
+    v = values.float()
+
+    m = torch.full((h, s_q), float("-inf"), device=x.device, dtype=torch.float32)
+    l_sum = torch.zeros((h, s_q), device=x.device, dtype=torch.float32)
+    acc = torch.zeros((h, s_q, d), device=x.device, dtype=torch.float32)
+
+    for k0 in range(0, s_k, chunk_kv):
+        k1 = min(k0 + chunk_kv, s_k)
+        scores = torch.bmm(q, k[:, k0:k1].transpose(-1, -2)).mul_(scale)
+        blk_max = scores.amax(dim=-1)
+        new_m = torch.maximum(m, blk_max)
+        exp_old = torch.exp(m - new_m)
+        exp_blk = torch.exp(scores - new_m.unsqueeze(-1))
+        l_sum = l_sum * exp_old + exp_blk.sum(dim=-1)
+        acc = acc * exp_old.unsqueeze(-1) + torch.bmm(exp_blk, v[:, k0:k1])
+        m = new_m
+
+    y = (acc / l_sum.clamp(min=1e-12).unsqueeze(-1)).to(x.dtype).unsqueeze(0)
+    lse = (m + torch.log(l_sum.clamp(min=1e-12))).unsqueeze(0)
+    return y, lse
+
+
+def _flash_attn_with_lse(flash_attn_fn, x: torch.Tensor, keys: torch.Tensor, values: torch.Tensor, device: torch.device):
+    """Call custom flash_attn_func on [H, S, D] inputs and return (y_bhsd, lse_bhs)."""
+    q_bshd = x.unsqueeze(0).transpose(1, 2).contiguous()
+    k_bshd = keys.unsqueeze(0).transpose(1, 2).contiguous()
+    v_bshd = values.unsqueeze(0).transpose(1, 2).contiguous()
+    scale = x.shape[-1] ** -0.5
+    try:
+        out = flash_attn_fn(q_bshd, k_bshd, v_bshd, softmax_scale=scale, return_attn_probs=True)
+    except TypeError:
+        out = flash_attn_fn(q_bshd, k_bshd, v_bshd, softmax_scale=scale)
+    if out is None or (isinstance(out, (tuple, list)) and out[0] is None):
+        raise RuntimeError(
+            f"flash_attn_func returned None for q={tuple(q_bshd.shape)}, k={tuple(k_bshd.shape)}"
+        )
+    if isinstance(out, (tuple, list)):
+        y_bshd = out[0]
+        lse = out[1] if len(out) > 1 and out[1] is not None else None
+    else:
+        y_bshd, lse = out, None
+    y_bhsd = y_bshd.transpose(1, 2).contiguous()
+    if lse is None:
+        _, lse_bhs = _split_attn_with_lse(x, keys, values, chunk_kv=1024)
+        return y_bhsd, lse_bhs
+    if lse.ndim == 3 and lse.shape[1] != y_bhsd.shape[1]:
+        lse = lse.transpose(1, 2)
+    return y_bhsd, lse.to(device=device, dtype=torch.float32)
+
+
 def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
     """Expand only a small group of KV heads at once. Padding never enters attention. ``rows``: the number of queries,
     if they are not the ``valid`` rows of the keys (exact and Sage attention only)."""
@@ -200,6 +257,15 @@ def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
         except ImportError as exc:
             raise RuntimeError(
                 "SageAttention requires the 'sageattention' package; switch attention_backend back to Default or Flash H8."
+            ) from exc
+
+    flash_attn_fn = None
+    if mode == "Flash Attention":
+        try:
+            from flash_attn import flash_attn_func as flash_attn_fn  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError(
+                "Flash Attention requires an installed 'flash_attn' package; "
             ) from exc
 
     rows = valid if rows is None else rows
@@ -268,6 +334,10 @@ def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
             args = (x[None], keys[None], values[None])
             if mode == "SageAttention":
                 y, lse = sageattn(*(t.contiguous() for t in args), tensor_layout="HND", return_lse=True)
+            elif mode == "Flash Attention":
+                y, lse = _flash_attn_with_lse(flash_attn_fn, x, keys, values, q.device)
+            elif mode == "Split":
+                y, lse = _split_attn_with_lse(x, keys, values, chunk_kv=1024)
             elif mode == "Flash H8":
                 try:
                     y, lse, *_ = torch.ops.aten._scaled_dot_product_flash_attention(*args, 0., False, False)
@@ -279,5 +349,6 @@ def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
                 raise ValueError(f"Unknown attention mode {mode}")
             weight = torch.sigmoid(lse[0].float() - bias[:, None])
             y = y[0].float() * weight[..., None]
-        out[:rows, lo:hi].copy_(y.transpose(0, 1))
+            out[:rows, lo:hi].copy_(y.transpose(0, 1))
+            continue
     return out

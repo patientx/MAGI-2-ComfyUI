@@ -339,6 +339,17 @@ _MAGI2_SCHEDULERS = [
     "linear_quadratic",
 ]
 
+_ATTENTION_BACKENDS = [
+    "Mamad Attention",
+    "Default",
+    "Flash H8",
+    "Flash Attention",
+    "Split",
+    "SageAttention",
+    "Sol Sparse",
+    "Spark",
+    "Similar",
+]
 
 class MAGI2W4A8Sampler:
     CATEGORY = "MAGI-2/legacy"
@@ -395,7 +406,7 @@ class MAGI2W4A8Sampler:
                 "sigmas": ("SIGMAS", {
                     "tooltip": "Optional native ComfyUI SIGMAS wire (e.g. BasicScheduler, BetaSamplingScheduler, SplitSigmas). Overrides steps & scheduler.",
                 }),
-                "attention_backend": (["Mamad Attention", "Default", "Flash H8", "SageAttention", "Sol Sparse", "Spark", "Similar"], {
+                "attention_backend": (_ATTENTION_BACKENDS, {
                     "default": "Mamad Attention",
                     "tooltip": "Mamad Attention (default) runs native precompiled CUDA INT8 attention with exact sinks (RTX 30/40/50 & A100, Linux & Windows, ~2.6-2.9x faster, zero extra installs; auto-falls back to Flash H8 on other GPUs). Default keeps native BF16 attention. Flash H8 reduces temporary VRAM. SageAttention 2, Sol Sparse, Spark, and Similar approximate attention for long or large videos.",
                 }),
@@ -1234,7 +1245,7 @@ class MAGI2Sampler:
                 "top_k": ("INT", {"default": 8, "min": 1, "max": 8, "advanced": True}),
                 "video_shift": ("FLOAT", {"default": 7.0, "min": 0.5, "max": 15.0, "step": 0.5, "advanced": True}),
                 "audio_shift": ("FLOAT", {"default": 3.0, "min": 0.5, "max": 15.0, "step": 0.5, "advanced": True}),
-                "attention_backend": (["Mamad Attention", "Default", "Flash H8", "SageAttention", "Sol Sparse", "Spark", "Similar"], {
+                "attention_backend": (_ATTENTION_BACKENDS, {
                     "default": "Mamad Attention", "advanced": True,
                     "tooltip": "Mamad Attention (default) runs native precompiled CUDA INT8 attention with exact sinks (RTX 30/40/50 & A100, Linux & Windows, ~2.6-2.9x faster, zero extra installs; auto-falls back to Flash H8 on other GPUs).",
                 }),
