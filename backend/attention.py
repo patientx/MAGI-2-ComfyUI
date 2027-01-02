@@ -177,6 +177,17 @@ def _split_attn_with_lse(x: torch.Tensor, keys: torch.Tensor, values: torch.Tens
 
 def _flash_attn_with_lse(flash_attn_fn, x: torch.Tensor, keys: torch.Tensor, values: torch.Tensor, device: torch.device):
     """Call custom flash_attn_func on [H, S, D] inputs and return (y_bhsd, lse_bhs)."""
+    # fable_attn: return_attn_probs=True also builds the full S x S matrix in fp32. Only the LSE is needed here.
+    try:
+        from fable_attn.flash_attn_interface import _FableAttnFn
+    except ImportError:
+        _FableAttnFn = None
+    if _FableAttnFn is not None and x.shape[-1] in (64, 128):
+        h, s_q, d = x.shape
+        out_buf = torch.empty((1, s_q, h, d), dtype=x.dtype, device=x.device).transpose(1, 2)
+        y, lse = _FableAttnFn.apply(x[None].contiguous(), keys[None].contiguous(), values[None].contiguous(),
+                                    d ** -0.5, False, -1, -1, 0.0, None, 0.0, True, 0, out_buf)
+        return y, lse.to(dtype=torch.float32)
     q_bshd = x.unsqueeze(0).transpose(1, 2).contiguous()
     k_bshd = keys.unsqueeze(0).transpose(1, 2).contiguous()
     v_bshd = values.unsqueeze(0).transpose(1, 2).contiguous()
