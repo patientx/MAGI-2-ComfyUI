@@ -12,12 +12,20 @@ DEFAULTS = {
     "model": "qtip_2bit_sharded",
     "progressive_experts": "Auto",
     "text_encoder": "qwen3.5_27b_w4a8_int.safetensors",
-    "video_decoder": "turbo_vae",
-    "audio_decoder": "ear_vae",
+    "video_decoder": "magi2_video_vae.safetensors",
+    "audio_decoder": "magi2_audio_vae.safetensors",
     "vae": "Wan2.2_VAE.pth",
     "lora": "No LoRA found in models/loras",
     "experts_profile": "No profile found in models/magi2-profiles",
 }
+
+# The folders of an earlier download. They keep working, and so do workflows that name them.
+ONE_FILE = {  # the same model: a folder with its parts, or one file
+    "qtip_2bit_sharded": "magi2_qtip_2bit.safetensors",
+    "qtip_15_mix_sharded": "magi2_qtip_15_mix.safetensors",
+    "w4a8_sharded": "magi2_w4a8_int.safetensors",
+}
+OLD_DECODERS = {"video_decoder": "turbo_vae", "audio_decoder": "ear_vae"}
 
 _PROGRESSIVE_EXPERT_SUBDIRS = (
     "lf_experts_ternary_sharded",
@@ -53,7 +61,7 @@ def auto_progressive_bpw(experts_dir: Path) -> str:
 
 
 def register_comfy_folders() -> None:
-    """Register dedicated ``models/magi2`` and ``models/magi2-profiles`` folders inside ComfyUI without failing standalone."""
+    """Register the folders ``models/magi2``, ``models/magi2-profiles`` and ``models/audio_vae`` inside ComfyUI without failing standalone."""
     try:
         import folder_paths  # type: ignore
 
@@ -63,6 +71,10 @@ def register_comfy_folders() -> None:
         prof_dir = os.path.join(folder_paths.models_dir, "magi2-profiles")
         if "magi2-profiles" not in folder_paths.folder_names_and_paths:
             folder_paths.folder_names_and_paths["magi2-profiles"] = ([prof_dir], folder_paths.supported_pt_extensions)
+        sound_dir = os.path.join(folder_paths.models_dir, "audio_vae")
+        os.makedirs(sound_dir, exist_ok=True)  # ComfyUI has no such folder of its own: show where the file goes
+        if "audio_vae" not in folder_paths.folder_names_and_paths:
+            folder_paths.folder_names_and_paths["audio_vae"] = ([sound_dir], folder_paths.supported_pt_extensions)
     except Exception:
         pass
 
@@ -104,9 +116,15 @@ def _is_experts_profile(path: Path) -> bool:
     return meta.get("format") == "magi2_experts_profile_v1"
 
 
-def _is_magi_name(name: str) -> bool:
+def _is_vae_name(name: str) -> bool:
     low = name.lower()
-    return "magi" in low or low.startswith(("qtip_", "lf_progressive", "lf_experts", "w4a8_sharded", "entropack_"))
+    return "magi2" in low and ("video_vae" in low or "audio_vae" in low)
+
+
+def _is_magi_name(name: str) -> bool:
+    """Whether ``name`` is one of the MAGI-2 models. Its decoders are not."""
+    low = name.lower()
+    return not _is_vae_name(low) and "magi" in low or low.startswith(("qtip_", "lf_progressive", "lf_experts", "w4a8_sharded", "entropack_"))
 
 
 def _look_into(folder: Path) -> tuple[bool, list[Path]]:
@@ -118,7 +136,7 @@ def _look_into(folder: Path) -> tuple[bool, list[Path]]:
             if low == "model.safetensors.index.json":
                 return False, []  # the parts of one model
             if low.startswith(".") or low.endswith((".safetensors", ".json", ".txt", ".md", ".gguf", ".ckpt", ".pt", ".pth", ".png")):
-                holds = holds or (_is_magi_name(low) and low.endswith(".safetensors") and "lora" not in low and "dmd2" not in low)
+                holds = holds or ((_is_magi_name(low) or _is_vae_name(low)) and low.endswith(".safetensors") and "lora" not in low and "dmd2" not in low)
             elif e.is_dir():
                 inside.append(Path(e.path))
                 holds = holds or low == "lf_progressive" or (_is_magi_name(low) and (inside[-1] / "model.safetensors.index.json").is_file())
@@ -172,6 +190,7 @@ def _is_lora_name(name: str) -> bool:
     return (
         low.endswith(".safetensors")
         and low not in ("audio_latent_stats.safetensors", *TINY_DECODERS)
+        and not _is_vae_name(low)
         and "refiner" not in low  # chosen in the Refiner node
         and not low.startswith(("qwen", "magi2_qtip", "magi2_w4a8", "magi2_lf_non_moe", "entropack_"))
     )
@@ -217,9 +236,11 @@ def _is_asset(kind: str, child: Path) -> bool:
             ok = True
     elif kind == "video_decoder":
         ok = child.is_dir() and (child / "config.json").is_file() and (child / "model.safetensors").is_file()
+        ok = ok or (_is_vae_name(child.name) and "video_vae" in child.name.lower() and child.suffix.lower() == ".safetensors" and child.is_file())
         ok = ok or (child.is_file() and child.suffix.lower() == ".pth" and "wan2.2" in child.name.lower())  # the full decoder
     elif kind == "audio_decoder":
-        ok = (child.is_file() and child.suffix.lower() == ".pyt") or (
+        ok = (_is_vae_name(child.name) and "audio_vae" in child.name.lower() and child.suffix.lower() == ".safetensors" and child.is_file())
+        ok = ok or (child.is_file() and child.suffix.lower() == ".pyt") or (
             child.is_dir() and (child / "pretrained_weight" / "ear_vae_44k.pyt").is_file()
         )
     elif kind == "vae":
@@ -249,12 +270,18 @@ def _auto_text_encoder(options: dict[str, Path]) -> Path | None:
     return None
 
 
+def _auto_decoder(kind: str, options: dict[str, Path]) -> Path | None:
+    """The single file, the folder of an earlier download, or another one. The full Wan decoder is slower: last."""
+    names = [DEFAULTS[kind], OLD_DECODERS[kind], *sorted(options, key=lambda n: (n.lower().endswith(".pth"), n.casefold()))]
+    return next((options[n] for n in names if n in options), None)
+
+
 _FOUND_ONLY = {
     "model": lambda n: _is_magi_name(n) and not any(w in n for w in ("dmd2", "lora", "reflow", "lf_experts")),
     "progressive_experts": _is_magi_name,
     "text_encoder": lambda n: "27b" in n or n == "text_encoder",
     "video_decoder": lambda n: "vae" in n,
-    "audio_decoder": lambda n: "ear_vae" in n,
+    "audio_decoder": lambda n: "ear_vae" in n or _is_vae_name(n),
     "vae": lambda n: "wan2" in n,
     "lora": lambda n: True,
     "experts_profile": lambda n: False,
@@ -268,7 +295,11 @@ def discover_models(kind: str) -> dict[str, Path]:
         roots = _folder_roots(("diffusion_models", "magi2"))
     elif kind == "text_encoder":
         roots = _folder_roots(("text_encoders", "clip", "magi2"))
-    elif kind in ("video_decoder", "audio_decoder", "vae"):
+    elif kind == "audio_decoder":
+        roots = _folder_roots(("audio_vae", "vae", "magi2"))
+        # an extra_model_paths.yaml from before this folder existed has no line for it
+        roots = list(dict.fromkeys([*roots, *(r.parent / "audio_vae" for r in _folder_roots(("vae",)))]))
+    elif kind in ("video_decoder", "vae"):
         roots = _folder_roots(("vae", "magi2"))
     elif kind == "experts_profile":
         roots = _folder_roots(("magi2-profiles",))
@@ -334,6 +365,10 @@ def choices_for(kind: str) -> list[str]:
     options = sorted(dict.fromkeys(names), key=lambda s: (s != preferred, s.casefold()))
     if kind == "text_encoder":
         return list(dict.fromkeys(["auto", *options, preferred]))
+    if kind == "model" and ONE_FILE[preferred] in options and preferred not in options:
+        options.append(preferred)  # the example workflows name the folder
+    if kind in OLD_DECODERS:  # every name that a shared workflow may hold: a missing one is replaced by the file that is there
+        return list(dict.fromkeys(["auto", *options, preferred, OLD_DECODERS[kind]]))
     if kind == "progressive_experts":
         return list(dict.fromkeys(["Auto", "Off", *options]))
     return options or [preferred]
@@ -398,6 +433,14 @@ def resolve_asset(kind: str, name: str, override: str = "") -> Path:
 
     if name in options:
         return options[name]
+    if kind == "model" and ONE_FILE.get(name) in options:
+        return options[ONE_FILE[name]]
+    if kind in OLD_DECODERS and name in ("", "auto", DEFAULTS[kind], OLD_DECODERS[kind]):
+        found = _auto_decoder(kind, options)
+        if found is not None:
+            return found
+        folder = "vae" if kind == "video_decoder" else "audio_vae"
+        raise FileNotFoundError(f"Put {DEFAULTS[kind]} in ComfyUI/models/{folder}. It is on the MAGI-2-ComfyUI page on Hugging Face.")
     if kind == "lora":
         found = _comfy_lora_path(name)
         if found is not None:

@@ -87,10 +87,10 @@ def moe_mlp_forward(self, x: Tensor, ctx) -> Tensor:
     from .native.transformer import swiglu7
 
     x = self.pre_norm(x, ctx.sizes)
-    out = self.merge_linear(self.moe_mlp(self.split_linear(x)))
+    out = self.merge_linear(self.moe_mlp(self.split_linear(x, ctx.sizes)), ctx.sizes)
     for lo, hi, part in segments(ctx.sizes):
         rows = x[lo:hi]
-        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(rows)).to(x.dtype))
+        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(rows, part)).to(x.dtype), part)
         specific = swiglu7(self.modality_gate_up_proj(rows, part)).to(x.dtype)
         out[lo:hi] += shared + self.modality_down_proj(specific, part)
     return out

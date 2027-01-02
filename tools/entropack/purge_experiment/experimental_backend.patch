@@ -1,0 +1,60 @@
+diff --git a/backend/entropack_ops.py b/backend/entropack_ops.py
+index 4c1d2c2..eb667e3 100644
+--- a/backend/entropack_ops.py
++++ b/backend/entropack_ops.py
+@@ -1126,0 +1127 @@ class EntroPackSlabReader:
++        profile_output=None,
+@@ -1302,0 +1304,2 @@ class EntroPackSlabReader:
++                        if profile_output is not None:
++                            profile_output(slab_out, head_start + h, first, slab_counts, slab_toks)
+@@ -1338,0 +1342,2 @@ class EntroPackSlabReader:
++                                if profile_output is not None:
++                                    profile_output(c_out, head_start + h, first + e_off, slab_counts[e_off:e_end], c_toks)
+@@ -1352,0 +1358,2 @@ class EntroPackSlabReader:
++                        if profile_output is not None:
++                            profile_output(slab_out, head_start + h, first, slab_counts, slab_toks)
+@@ -1374,0 +1382,2 @@ class EntroPackSlabReader:
++                                if profile_output is not None:
++                                    profile_output(c_out, head_start + h, first + e_off, slab_counts[e_off:e_end], c_toks)
+@@ -1390,0 +1400,2 @@ class EntroPackSlabReader:
++                            if profile_output is not None:
++                                profile_output(slab_out[off : off + n], head_start + h, first + le, [n], slab_toks[off : off + n])
+@@ -1664,0 +1676,15 @@ class EntroPackMagi2Wrapper:
++                top_k = moe.top_k
++                extra = 0
++                if self.profile is not None and hasattr(self.profile, "capture_routes") and self.profile.works_in(self._step_idx):
++                    extra = min(2, moe.num_experts - top_k)
++                    if extra:
++                        rows = slice(moe.head_start * moe.num_experts, (moe.head_start + lH) * moe.num_experts)
++                        gate = moe.router.weight[rows].view(lH, moe.num_experts, moe.d_head).float()
++                        scores = torch.sigmoid(torch.einsum("shd,hed->hse", x.float(), gate))
++                        biased = scores + moe.router.expert_bias[rows].view(lH, 1, moe.num_experts)
++                        ranked_ids = biased.topk(top_k + extra, dim=-1).indices
++                        ranked_ids = torch.cat((ids, ranked_ids[:, :, top_k:]), dim=-1)
++                        ranked_scores = scores.gather(-1, ranked_ids)
++                        self.profile.capture_routes(li, ranked_ids, ranked_scores, self._profile_ctx.sizes)
++                        probs = torch.cat((probs, probs.new_zeros(*probs.shape[:-1], extra)), dim=-1)
++                        ids = ranked_ids
+@@ -1677 +1703 @@ class EntroPackMagi2Wrapper:
+-                    top_k=moe.top_k,
++                    top_k=top_k + extra,
+@@ -1711,0 +1738 @@ class EntroPackMagi2Wrapper:
++                profile_output=getattr(self.profile, "output", None),
+diff --git a/backend/pipeline.py b/backend/pipeline.py
+index 9ff4835..12eecf2 100644
+--- a/backend/pipeline.py
++++ b/backend/pipeline.py
+@@ -8,0 +9 @@ import importlib.machinery
++import json
+@@ -1169,0 +1171,11 @@ def sample_latents(
++    # PURGE checkpoints carry their compact per-head expert count in the
++    # EntroPack index. Keep ordinary checkpoints on the default architecture.
++    index_path = model_path / "model.safetensors.index.json"
++    if index_path.is_file():
++        try:
++            index_meta = json.loads(index_path.read_text(encoding="utf-8")).get("metadata", {})
++            compact_experts = int(index_meta.get("num_experts", cfg.arch_config.moe_config.num_experts))
++            if compact_experts != cfg.arch_config.moe_config.num_experts:
++                cfg.arch_config.moe_config.num_experts = compact_experts
++        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
++            raise ValueError(f"Invalid EntroPack expert-count metadata in {index_path}: {exc}") from exc

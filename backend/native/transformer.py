@@ -297,8 +297,8 @@ class MoELayer(nn.Module):
 
     def forward(self, x: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         x = self.pre_norm(x, ctx.sizes)
-        routed = self.merge_linear(self.moe_mlp(self.split_linear(x)))
-        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x)).to(x.dtype))
+        routed = self.merge_linear(self.moe_mlp(self.split_linear(x, ctx.sizes)), ctx.sizes)
+        shared = self.shared_down_proj(swiglu7(self.shared_gate_up_proj(x, ctx.sizes)).to(x.dtype), ctx.sizes)
         specific = swiglu7(self.modality_gate_up_proj(x, ctx.sizes)).to(x.dtype)
         return routed + (shared + self.modality_down_proj(specific, ctx.sizes))
 

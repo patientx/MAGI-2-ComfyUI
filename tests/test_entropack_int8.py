@@ -32,7 +32,7 @@ def test_load_model_exposes_entropack_compute_advanced_option():
     # Must remain at the end so saved ComfyUI workflows do not shift widget indices
     assert list(opt.keys())[-1] == "entropack_compute"
     choices, cfg = opt["entropack_compute"]
-    assert choices == ["BF16 (Exact)", "INT8 (Fast)", "INT8 (Compact E8)"]
+    assert choices == ["BF16 (Exact)", "INT8 (Fast)", "INT8 (Compact E8)", "FP8 (SM120 E8)", "Auto"]
     assert cfg["default"] == "BF16 (Exact)"
     assert cfg["advanced"] is True
 

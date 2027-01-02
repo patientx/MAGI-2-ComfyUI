@@ -5,7 +5,7 @@
     {
       "id": 9,
       "type": "MAGI2HardwareAdvisor",
-      "title": "MAGI-2 · Hardware Advisor",
+      "title": "MAGI-2 \u00b7 Hardware Advisor",
       "pos": [
         40,
         60
@@ -89,7 +89,7 @@
           ]
         }
       ],
-      "title": "MAGI-2 · Load Model",
+      "title": "MAGI-2 \u00b7 Load Model",
       "properties": {
         "Node name for S&R": "MAGI2LoadModel"
       },
@@ -141,7 +141,7 @@
           ]
         }
       ],
-      "title": "MAGI-2 · Load LoRA",
+      "title": "MAGI-2 \u00b7 Load LoRA",
       "properties": {
         "Node name for S&R": "MAGI2W4A8LoadLoRA"
       },
@@ -151,7 +151,8 @@
         "",
         "auto",
         1,
-        0
+        0,
+        "same"
       ]
     },
     {
@@ -192,7 +193,7 @@
           ]
         }
       ],
-      "title": "MAGI-2 · Text Encode",
+      "title": "MAGI-2 \u00b7 Text Encode",
       "properties": {
         "Node name for S&R": "MAGI2W4A8TextEncode"
       },
@@ -245,7 +246,7 @@
           ]
         }
       ],
-      "title": "MAGI-2 · Empty Latent",
+      "title": "MAGI-2 \u00b7 Empty Latent",
       "properties": {
         "Node name for S&R": "MAGI2EmptyLatent"
       },
@@ -323,7 +324,7 @@
           "links": []
         }
       ],
-      "title": "MAGI-2 · Sampler",
+      "title": "MAGI-2 \u00b7 Sampler",
       "properties": {
         "Node name for S&R": "MAGI2Sampler"
       },
@@ -400,7 +401,7 @@
           ]
         }
       ],
-      "title": "MAGI-2 · Decode",
+      "title": "MAGI-2 \u00b7 Decode",
       "properties": {
         "Node name for S&R": "MAGI2Decode"
       },
@@ -497,7 +498,7 @@
     {
       "id": 10,
       "type": "MAGI2EntroPackBuilder",
-      "title": "MAGI-2 · EntroPack Builder",
+      "title": "MAGI-2 \u00b7 EntroPack Builder",
       "pos": [
         40,
         720
@@ -552,7 +553,7 @@
     {
       "id": 11,
       "type": "Note",
-      "title": "EntroPack Builder • How to use it",
+      "title": "EntroPack Builder \u2022 How to use it",
       "pos": [
         40,
         1060
@@ -568,7 +569,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "1. Set strategy to Edge-Protected (Best Quality/GB), budget_gb to 160 and download_now to false. Leave ram_reserve_gb at 12. It only affects Auto (Fit My RAM).\n\n2. Connect summary to a text display output node. Mute SaveVideo while building so you can run the Builder separately. Queue the workflow and check the recipe and estimated size. Preview downloads nothing.\n\n3. Optional: set local_source_root to the parent folder of your entropack_*_sharded folders. The Builder reuses local files through hardlinks when possible.\n\n4. Set download_now to true and queue again. The Builder assembles 41 model shards, downloads any missing ones and writes the index.\n\n5. Refresh the model list and select the new folder in MAGI-2 · Load Model. Mute the Builder branch and re-enable SaveVideo before generating."
+        "1. Set strategy to Edge-Protected (Best Quality/GB), budget_gb to 160 and download_now to false. Leave ram_reserve_gb at 12. It only affects Auto (Fit My RAM).\n\n2. Connect summary to a text display output node. Mute SaveVideo while building so you can run the Builder separately. Queue the workflow and check the recipe and estimated size. Preview downloads nothing.\n\n3. Optional: set local_source_root to the parent folder of your entropack_*_sharded folders. The Builder reuses local files through hardlinks when possible.\n\n4. Set download_now to true and queue again. The Builder assembles 41 model shards, downloads any missing ones and writes the index.\n\n5. Refresh the model list and select the new folder in MAGI-2 \u00b7 Load Model. Mute the Builder branch and re-enable SaveVideo before generating."
       ],
       "color": "#234",
       "bgcolor": "#345"
@@ -576,7 +577,7 @@
     {
       "id": 12,
       "type": "Note",
-      "title": "Experimental • Visual quality",
+      "title": "Experimental \u2022 Visual quality",
       "pos": [
         40,
         1660

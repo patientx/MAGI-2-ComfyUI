@@ -78,8 +78,8 @@
         "4",
         0
       ],
-      "video_decoder": "turbo_vae",
-      "audio_decoder": "ear_vae",
+      "video_decoder": "auto",
+      "audio_decoder": "auto",
       "tile_size": -1,
       "audio_stats_override": ""
     }

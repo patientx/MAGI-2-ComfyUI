@@ -33,6 +33,17 @@ Make video **with sound** with Sand.ai's 482B [MAGI-2](https://huggingface.co/sa
 
 Experimental. The same file works with **EntroPack, QTIP and W4A8** (W4A8 not tested in a video yet), not with Ternary. QTIP and W4A8 need version 0.2.20 of the nodes or newer.
 
+> **Changed in 0.2.40: one file in each ComfyUI folder.** You already have the files? **Keep them where they are.** Nothing to move or download again, and your saved workflows still open.
+>
+> For a new download, update the nodes first, then:
+>
+> | Before | Now |
+> | --- | --- |
+> | `vae/turbo_vae/` (folder) | `vae/magi2_video_vae.safetensors` |
+> | `vae/ear_vae/` (folder) | `audio_vae/magi2_audio_vae.safetensors` |
+> | `audio_latent_stats.safetensors` | not needed, it is inside the audio file |
+> | `text_encoders/Qwen3.5-27B/` (tokenizer) | not needed, it comes with the nodes |
+
 ## Start in 3 steps
 
 **1. Install the nodes**
@@ -131,7 +142,7 @@ For one clip with 8 or more steps, try **mHC Cache (EntroPack, experimental)** i
 | start from my picture | [`i2v_low_vram.json`](examples/i2v_low_vram.json) |
 | use people or things from my pictures | [`r2v_low_vram.json`](examples/r2v_low_vram.json) |
 | make a video for my own voice or music | [`t2v_your_sound.json`](examples/t2v_your_sound.json) |
-| make a clip larger and smoother after sampling | [`t2v_refiner.json`](examples/t2v_refiner.json) · [Refiner files](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main/magi2_refiner) · [Setup and LoRA](docs/NODES.md#refiner) |
+| make a clip larger and smoother after sampling | [`t2v_refiner.json`](examples/t2v_refiner.json) · [Refiner files](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main) · [Setup and LoRA](docs/NODES.md#refiner) |
 | make videos from several prompts at once | [`t2v_multi_prompt_batch.json`](examples/t2v_multi_prompt_batch.json) |
 | generate two seeds in one EntroPack pass | [Two-clip workflow](examples/t2v_entropack_batch2.json) · [RTX 4090 measurements](docs/BENCHMARKS.md#two-seeds-in-one-pass-on-an-rtx-4090) |
 | use EntroPack + Mixed-BPP Builder (8 steps) | [`t2v_entropack_builder_6step.json`](examples/t2v_entropack_builder_6step.json) *(run `python install_entropack.py` first)* |

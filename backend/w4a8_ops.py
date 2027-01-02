@@ -1302,7 +1302,7 @@ class StreamingMagi2Wrapper:
         self._capture_moe_this_step = False
         self._moe_out_cache: dict[int, Tensor] = {}
         self._moe_out_cache_batch: dict[int, list[Tensor]] = {}
-        self._lora_map: dict[str, list[tuple[Tensor, Tensor, float, int, int]]] = {}
+        self._lora_map: dict[str, list[tuple[Tensor, Tensor, float, float, int, int]]] = {}
         if loras:
             from .lora import load_lora_entries
 
@@ -2091,11 +2091,11 @@ class StreamingMagi2Wrapper:
             if key_fwd_ not in self._orig_linear_forwards:
                 self._orig_linear_forwards[key_fwd_] = mod_.forward
             base_fn_ = mod_.forward
-            adapters_dev_ = [(a.to(dev), b.to(dev), sc_l) for a, b, sc_l in now_]
+            adapters_dev_ = [(a.to(dev), b.to(dev), v_sc, s_sc) for a, b, v_sc, s_sc in now_]
 
             def _make_lora_linear(m, fn, adps):
                 def _lora_fwd(x: Tensor, sizes: list[int] | None = None) -> Tensor:
-                    base_out = fn(x, sizes) if m.num_modality > 1 else fn(x)
+                    base_out = fn(x, sizes)
                     return apply_lora_delta(base_out, x, sizes, m.num_modality, adps)
 
                 return _lora_fwd
@@ -2245,7 +2245,7 @@ class StreamingMagi2Wrapper:
                         def _chunked_moe_mlp(x: Tensor, ctx) -> Tensor:
                             sizes = list(ctx.sizes)
                             x_norm = m.pre_norm(x, sizes)
-                            routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm)))
+                            routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm, sizes)), sizes)
                             if self._capture_moe_this_step:
                                 need_b = routed.numel() * 2
                                 avail = _mem_available_bytes()
@@ -2284,7 +2284,7 @@ class StreamingMagi2Wrapper:
                         def _chunked_moe_mlp(x: Tensor, ctx) -> Tensor:
                             sizes = list(ctx.sizes)
                             x_norm = m.pre_norm(x, sizes)
-                            routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm)))
+                            routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm, sizes)), sizes)
                             if self._capture_moe_this_step:
                                 need_b = routed.numel() * 2
                                 avail = _mem_available_bytes()
@@ -2653,7 +2653,7 @@ class StreamingMagi2Wrapper:
                     def _chunked_moe_mlp(x: Tensor, ctx) -> Tensor:
                         sizes = list(ctx.sizes)
                         x_norm = m.pre_norm(x, sizes)
-                        routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm)))
+                        routed = m.merge_linear(m.moe_mlp(m.split_linear(x_norm, sizes)), sizes)
                         if self._capture_moe_this_step:
                             need_b = routed.numel() * 2
                             avail = _mem_available_bytes()
@@ -2880,16 +2880,19 @@ class StreamingMagi2Wrapper:
 
     def _add_shared_and_modality_ffn(self, mlp_mod: torch.nn.Module, x_norm: Tensor, routed: Tensor, sizes: list[int]) -> Tensor:
         """Add chunked shared FFN + chunked modality FFN (with W4A16 audio/text outlier protection) into ``routed``."""
+        from .lora import slice_sizes
+
         tchunk = self.token_chunk
         num_mod = len(sizes)
         n_all = x_norm.shape[0]
         v_split = int(sizes[0]) if sizes and 0 < int(sizes[0]) < n_all else n_all
         for c0 in range(0, v_split, tchunk):
             c1 = min(c0 + tchunk, v_split)
-            gu = mlp_mod.shared_gate_up_proj(x_norm[c0:c1])
+            sub_sizes = slice_sizes(sizes, c0, c1)
+            gu = mlp_mod.shared_gate_up_proj(x_norm[c0:c1], sub_sizes)
             h = _swiglu7_fast(gu).to(x_norm.dtype)
             del gu
-            routed[c0:c1].add_(mlp_mod.shared_down_proj(h))
+            routed[c0:c1].add_(mlp_mod.shared_down_proj(h, sub_sizes))
             del h
         if v_split < n_all:
             prev_f = self._force_w4a16
@@ -2897,10 +2900,11 @@ class StreamingMagi2Wrapper:
             try:
                 for c0 in range(v_split, n_all, tchunk):
                     c1 = min(c0 + tchunk, n_all)
-                    gu = mlp_mod.shared_gate_up_proj(x_norm[c0:c1])
+                    sub_sizes = slice_sizes(sizes, c0, c1)
+                    gu = mlp_mod.shared_gate_up_proj(x_norm[c0:c1], sub_sizes)
                     h = _swiglu7_fast(gu).to(x_norm.dtype)
                     del gu
-                    routed[c0:c1].add_(mlp_mod.shared_down_proj(h))
+                    routed[c0:c1].add_(mlp_mod.shared_down_proj(h, sub_sizes))
                     del h
             finally:
                 self._force_w4a16 = prev_f
@@ -2922,7 +2926,7 @@ class StreamingMagi2Wrapper:
 
     def _run_chunked_moe_mlp_tail(self, mlp_mod: torch.nn.Module, x_norm: Tensor, moe_out_flat: Tensor, sizes: list[int]) -> Tensor:
         """Compute ``merge_linear(moe_out) + chunked shared FFN + chunked modality FFN``."""
-        routed = mlp_mod.merge_linear(moe_out_flat)
+        routed = mlp_mod.merge_linear(moe_out_flat, sizes)
         return self._add_shared_and_modality_ffn(mlp_mod, x_norm, routed, sizes)
 
     def _get_dyn124_layer_source(self, layer_idx: int, gu_prefix: str, dn_prefix: str) -> dict[str, Tensor] | None:
@@ -3707,7 +3711,7 @@ class StreamingMagi2Wrapper:
                         hiddens_cpu[b].copy_(s.reshape(S, -1), non_blocking=pin_ok)
                         _, _, inp_m = layer.mhc_mlp.pre(s, ctx_b)
                         x_norm = layer.mlp.pre_norm(inp_m, sizes_b)
-                        heads = layer.mlp.split_linear(x_norm).view(S, moe.num_heads, moe.d_head)
+                        heads = layer.mlp.split_linear(x_norm, sizes_b).view(S, moe.num_heads, moe.d_head)
                         probs, ids = moe._route(heads)
                         # Store contiguous head-major [H, S, d] in reusable pinned CPU buffer
                         want_shape = (moe.num_heads, S, moe.d_head)
@@ -3746,7 +3750,7 @@ class StreamingMagi2Wrapper:
                         moe_hsd = clip_heads[b].to(dev, non_blocking=pin_ok)
                         moe_flat = moe_hsd.permute(1, 0, 2).contiguous().reshape(S, -1)
                         del moe_hsd
-                        routed = layer.mlp.merge_linear(moe_flat)
+                        routed = layer.mlp.merge_linear(moe_flat, sizes_b)
                         if cap_ok:
                             need_b = routed.numel() * 2
                             avail = _mem_available_bytes()

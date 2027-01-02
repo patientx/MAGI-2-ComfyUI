@@ -129,7 +129,7 @@ def test_telemetry_simulations_and_svg(tmp_path: Path) -> None:
     rep = tel.format_report(save_svg_path=svg)
     assert "Current (live)" in rep
     names = [p.name for p in tel.simulate()]
-    assert names[0] == "Current (live)" and set(names[1:]) == {"EntroPack 2.3b", "All experts in RAM"}
+    assert names[0] == "Current (live)" and set(names[1:]) == {"With Per-Expert 3b", "With Per-Expert 2.2b", "With all experts in RAM"}
     assert tel.simulate()[-1].step_s == 12.0  # what is left without the waiting
     assert svg.is_file() and "<polyline" in svg.read_text(encoding="utf-8")
 
@@ -146,7 +146,9 @@ def test_the_panel_tells_the_card_from_the_disk() -> None:
     tel.begin_step(3)
     tel.add(ssd_ms=60_000, ssd_bytes=150 * 10**9)
     tel.end_step(100_000)
-    assert "60%" in seen[-1]["tip"] and len(seen[-1]["sims"]) == 3
+    names = [sim["name"] for sim in seen[-1]["sims"]]
+    assert "60%" in seen[-1]["tip"] and "10 GB more RAM" in seen[-1]["tip"]
+    assert len(names) == 4 and names[-1] == "With all experts in RAM" and all("Per-Expert" in name for name in names[1:3]), names
 
 
 def test_live_metrics_payload_includes_hardware_and_model_summary() -> None:
@@ -617,3 +619,21 @@ def test_entropack_loads_when_another_node_replaced_numpy_bool():
     root = Path(__file__).resolve().parents[1]
     done = subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=root, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-800:]
+
+
+def test_setting_tips_only_when_they_help() -> None:
+    from backend.entropack_telemetry import EntroPackTelemetry
+
+    def tips(compute: str, attention: str, tokens: int, int8: bool = True, vram_gb: int = 14) -> str:
+        tel = EntroPackTelemetry(enabled=True, target_bpp=3.4, moe_total_bytes=188 * 1024**3, supports_int8_tc=int8,
+                                 vram_cache_bytes=vram_gb * 1024**3, compute_mode=compute)
+        tel.attention, tel.tokens = attention, tokens
+        return " ".join(tel.setting_tips())
+
+    assert tips("INT8 (Compact E8)", "Mamad Attention", 15900) == ""
+    assert "INT8 (Fast)" in tips("BF16 (Exact)", "Mamad Attention", 15900)
+    assert tips("BF16 (Exact)", "Flash H8", 15900, int8=False) == ""
+    assert "FP8 is slower" in tips("FP8 (SM120 E8)", "Spark", 15900)
+    assert tips("FP8 (SM120 E8)", "Spark", 15900, vram_gb=120) == ""
+    assert "Mamad Attention" in tips("INT8 (Fast)", "Default", 15900)
+    assert "Spark" in tips("INT8 (Fast)", "Mamad Attention", 90000)

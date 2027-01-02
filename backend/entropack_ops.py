@@ -441,6 +441,8 @@ class EntroPackSlabReader:
         self._compact_verified: set[int] = set()
         self.compact_hits = self.compact_fallbacks = 0
         self._use_int8 = False
+        self._use_fp8_e8 = False
+        self._fp8_e8_runner = None
         self._h16: Tensor | None = None
         if self.device.type == "cuda":
             try:
@@ -448,7 +450,7 @@ class EntroPackSlabReader:
 
                 self._grouped_mm = _grouped_mm_triton
                 self._build_tile_table = _build_tile_table
-                if self.entropack_compute in ("INT8 (Fast)", "INT8 (Compact E8)"):
+                if self.entropack_compute in ("Auto", "INT8 (Fast)", "INT8 (Compact E8)"):
                     from . import int8_experts
 
                     if int8_experts.usable(self.device):
@@ -460,10 +462,24 @@ class EntroPackSlabReader:
                             "falling back to BF16 (Exact).",
                             flush=True,
                         )
+                if self.entropack_compute in ("Auto", "FP8 (SM120 E8)"):
+                    from . import fp8_e8_experts
+
+                    if fp8_e8_experts.usable(self.device):
+                        self._use_fp8_e8 = True
+                        self._fp8_e8_runner = fp8_e8_experts.FP8E8ExpertRunner(
+                            self.device, overlap_decode=self.enable_ping_pong
+                        )
+                    elif self.entropack_compute != "Auto":
+                        print(
+                            "[MAGI2-EntroPack] FP8 (SM120 E8) requires NVIDIA Blackwell (sm_120+) with Triton; "
+                            "falling back to BF16 (Exact).",
+                            flush=True,
+                        )
             except Exception as exc:
-                if self.entropack_compute in ("INT8 (Fast)", "INT8 (Compact E8)"):
+                if self.entropack_compute != "BF16 (Exact)":
                     print(
-                        f"[MAGI2-EntroPack] INT8 (Fast) unavailable ({exc}); falling back to BF16 (Exact).",
+                        f"[MAGI2-EntroPack] {self.entropack_compute} unavailable ({exc}); falling back to BF16 (Exact).",
                         flush=True,
                     )
 
@@ -493,6 +509,9 @@ class EntroPackSlabReader:
 
     def clear_vram_cache(self) -> None:
         self._decode_cache.clear()
+        runner = getattr(self, "_fp8_e8_runner", None)
+        if runner is not None:
+            runner.clear_cache()
         self._decode_bytes = 0
         self._vram_cache.clear()
         self._vram_used = 0
@@ -1111,6 +1130,14 @@ class EntroPackSlabReader:
         if keys:
             self.prefetch_slabs(keys)
 
+    def _all_in_vram(self, li: int, heads: list[int], num_experts: int) -> bool:
+        """Whether every slab of these heads in layer ``li`` stays on the card."""
+        per_head = num_experts // self.chunk_experts
+        return all(
+            f"block.layers.{li}.mlp.moe_mlp.{part}.ep_slab_{h * per_head + k:03d}" in self._vram_cache
+            for part in ("W_gate_up", "W_down") for h in heads for k in range(per_head)
+        )
+
     def run_layer_experts(
         self,
         li: int,
@@ -1138,6 +1165,38 @@ class EntroPackSlabReader:
         S = x_heads[0].shape[0]
         lH = probs.shape[0]
         D = x_heads[0].shape[1]
+        fp8_runner = getattr(self, "_fp8_e8_runner", None)
+        if (
+            bool(getattr(self, "_use_fp8_e8", False))
+            and fp8_runner is not None
+            and not profile_exact
+            and profile is None
+            and D % 128 == 0
+            and d_expert % 128 == 0
+            # Auto: FP8 is the fastest for a layer in VRAM and the slowest for one that comes from RAM or the disk.
+            and (self.entropack_compute != "Auto" or self._all_in_vram(li, [head_start + h for h in active_heads], num_experts))
+        ):
+            try:
+                return fp8_runner.run_layer(
+                    self,
+                    li=li,
+                    x_heads=x_heads,
+                    probs=probs,
+                    ids=ids,
+                    active_heads=active_heads,
+                    head_start=head_start,
+                    num_experts=num_experts,
+                    top_k=top_k,
+                    d_expert=d_expert,
+                    out_buf=out_buf,
+                )
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                self._use_fp8_e8 = False
+                print(
+                    f"[MAGI2-EntroPack] FP8 (SM120 E8) unsupported on this checkpoint ({exc}); "
+                    f"falling back to {'INT8 (Fast)' if self._use_int8 else 'BF16 (Exact)'}.",
+                    flush=True,
+                )
         in_place_out = out_buf is not None
         out = out_buf if in_place_out else torch.zeros(S, lH, D, dtype=torch.float32, device=self.device)
         out_h = torch.zeros(S, D, dtype=torch.float32, device=self.device) if in_place_out else None
@@ -1491,7 +1550,11 @@ class EntroPackMagi2Wrapper:
             entropack_compute=entropack_compute,
         )
         compute_str = "INT8 (Fast)" if getattr(self.reader, "_use_int8", False) else "BF16 (Exact)"
-        if getattr(self.reader, "_compact_kernel", None) is not None:
+        if entropack_compute == "Auto":
+            compute_str = f"Auto ({'FP8 for layers in VRAM, ' if getattr(self.reader, '_use_fp8_e8', False) else ''}{compute_str})"
+        elif getattr(self.reader, "_use_fp8_e8", False):
+            compute_str = "FP8 (SM120 E8)"
+        elif getattr(self.reader, "_compact_kernel", None) is not None:
             compute_str = "INT8 (Compact E8)"
         print(
             f"[MAGI2-EntroPack] Auto-plan ({self.hw.device_name}, sm_{self.hw.compute_capability[0]}{self.hw.compute_capability[1]}): "
@@ -1559,7 +1622,7 @@ class EntroPackMagi2Wrapper:
             elif logical.startswith(("pre_adapter.", "post_adapter.")):
                 self._adapters.append(logical)
 
-        self._lora_map: dict[str, list[tuple[Tensor, Tensor, float, int, int]]] = {}
+        self._lora_map: dict[str, list[tuple[Tensor, Tensor, float, float, int, int]]] = {}
         if loras:
             from .lora import load_lora_entries
 
@@ -1638,7 +1701,10 @@ class EntroPackMagi2Wrapper:
                     if fk not in self._orig_linear_forwards:
                         self._orig_linear_forwards[fk] = mod.forward
                     base_fn = self._orig_linear_forwards[fk]
-                    adps = [(a.to(self.device), b.to(self.device), sc) for a, b, sc in active(self._lora_map[prefix], self._step_idx)]
+                    adps = [
+                        (a.to(self.device), b.to(self.device), v_sc, s_sc)
+                        for a, b, v_sc, s_sc in active(self._lora_map[prefix], self._step_idx)
+                    ]
                     if not adps:  # no LoRA in this step
                         continue
 

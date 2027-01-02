@@ -608,7 +608,7 @@
       },
       "widgets_values": [
         "Wan2.2_VAE.pth",
-        "ear_vae",
+        "auto",
         ""
       ],
       "color": "#2c3f2f",

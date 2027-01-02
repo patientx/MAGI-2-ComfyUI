@@ -107,5 +107,7 @@ def test_the_entropack_tools_without_a_mapping(file, no_mapping):
 def test_no_other_code_maps_a_checkpoint():
     root = Path(__file__).resolve().parents[1]
     for path in [*root.glob("*.py"), *(root / "backend").rglob("*.py"), *(root / "tools").rglob("*.py")]:
+        if path.parent.name == "purge_experiment":  # lab scripts, not used by the nodes
+            continue
         text = path.read_text(encoding="utf-8")
         assert path.name == "pread_safetensors.py" or ("import safe_open" not in text and "import load_file" not in text), path

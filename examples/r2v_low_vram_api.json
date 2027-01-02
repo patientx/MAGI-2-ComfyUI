@@ -149,7 +149,7 @@
         0
       ],
       "vae": "Wan2.2_VAE.pth",
-      "audio_decoder": "ear_vae",
+      "audio_decoder": "auto",
       "audio_stats_override": ""
     }
   }

@@ -1061,11 +1061,13 @@ def choices(adapter: bool) -> list[str]:
 
 
 def where(name: str) -> str:
-    p = _found().get(name)
+    found = _found()
+    # a shared workflow may name the file with another folder: models/diffusion_models or the folder magi2_refiner in it
+    p = found.get(name) or next((p for n, p in found.items() if n.rsplit("/", 1)[-1] == name.replace("\\", "/").rsplit("/", 1)[-1]), None)
     if p is None:
         raise FileNotFoundError(
             f"{name} was not found. Download magi2_refiner_int8_convrot.safetensors (7 GB) or magi2_refiner_bf16.safetensors "
-            "(13.5 GB) from https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main/magi2_refiner into "
-            f"models/diffusion_models/{DEFAULT_MODEL}. Its one-step LoRA is loras/{DEFAULT_ADAPTER} in the same repository, "
+            "(13.5 GB) from https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main into "
+            f"models/diffusion_models. Its one-step LoRA is loras/{DEFAULT_ADAPTER} in the same repository, "
             "to put in models/loras.")
     return str(p)

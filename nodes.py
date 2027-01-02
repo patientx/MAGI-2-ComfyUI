@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from .backend.paths import (
     choices_for,
@@ -351,6 +352,13 @@ _ATTENTION_BACKENDS = [
     "Similar",
 ]
 
+def _schedulers() -> list[str]:
+    """Ours, then every other scheduler that this ComfyUI has, also from other extensions. Read each time the node list
+    is made, because an extension can add its schedulers after this one was loaded."""
+    native = getattr(sys.modules.get("comfy.samplers"), "SCHEDULER_NAMES", None) or []
+    return _MAGI2_SCHEDULERS + [name for name in native if name not in _MAGI2_SCHEDULERS]
+
+
 class MAGI2W4A8Sampler:
     CATEGORY = "MAGI-2/legacy"
     RETURN_TYPES = ("MAGI2_SAMPLES",)
@@ -388,7 +396,7 @@ class MAGI2W4A8Sampler:
                     "default": "euler",
                     "tooltip": "UniPC2 BH2 LogSNR is made for 8 steps or more. With few steps, such as 4, it can cause ghosting: use UniPC2 BH2 shifted or euler there. A SAMPLER wire overrides this choice.",
                 }),
-                "scheduler": (_MAGI2_SCHEDULERS, {
+                "scheduler": (_schedulers(), {
                     "default": "magi2_shifted",
                     "tooltip": "Noise schedule (ignored when a SIGMAS wire is connected). magi2_shifted is Sand AI's official shifted schedule.",
                 }),
@@ -514,10 +522,10 @@ class MAGI2W4A8Decode:
             "required": {
                 "samples": ("MAGI2_SAMPLES",),
                 "video_decoder": (choices_for("video_decoder"), {
-                    "tooltip": "turbo_vae folder inside models/vae/ (models/magi2/ also supported).",
+                    "tooltip": "auto takes magi2_video_vae.safetensors in models/vae.",
                 }),
                 "audio_decoder": (choices_for("audio_decoder"), {
-                    "tooltip": "ear_vae folder or ear_vae_44k.pyt inside models/vae/ (models/magi2/ also supported).",
+                    "tooltip": "auto takes magi2_audio_vae.safetensors in models/audio_vae.",
                 }),
                 "tile_size": ("INT", {
                     "default": -1, "min": -1, "max": 2048, "step": 1,
@@ -638,10 +646,10 @@ class MAGI2W4A8DecodeBatch:
             "required": {
                 "samples": ("MAGI2_SAMPLES",),
                 "video_decoder": (choices_for("video_decoder"), {
-                    "tooltip": "turbo_vae folder inside models/vae/ (models/magi2/ also supported).",
+                    "tooltip": "auto takes magi2_video_vae.safetensors in models/vae.",
                 }),
                 "audio_decoder": (choices_for("audio_decoder"), {
-                    "tooltip": "ear_vae folder or ear_vae_44k.pyt inside models/vae/ (models/magi2/ also supported).",
+                    "tooltip": "auto takes magi2_audio_vae.safetensors in models/audio_vae.",
                 }),
                 "tile_size": ("INT", {
                     "default": -1, "min": -1, "max": 2048, "step": 1,
@@ -777,7 +785,7 @@ class MAGI2W4A8EncodeReferences:
                     "tooltip": "Wan2.2_VAE.pth inside models/vae/ (models/magi2/ also supported) for image/video references.",
                 }),
                 "audio_decoder": (choices_for("audio_decoder"), {
-                    "tooltip": "ear_vae folder or ear_vae_44k.pyt inside models/vae/ (models/magi2/ also supported) for audio references.",
+                    "tooltip": "auto takes magi2_audio_vae.safetensors in models/audio_vae. It reads the audio references.",
                 }),
             },
             "optional": {
@@ -924,20 +932,29 @@ class MAGI2W4A8LoadLoRA:
                     "default": 0, "min": 0, "max": 64, "advanced": True,
                     "tooltip": "The last step with the LoRA. 0 = up to the end.",
                 }),
+                "sound_strength": ("STRING", {
+                    "default": "same",
+                    "advanced": True,
+                    "tooltip": "Separate strength for audio tokens (video and text follow strength). "
+                               "Write same (default) or a number such as 1. For sound-only LoRAs like "
+                               "magi2_sound_lora_v1_experimental, set strength to 0 and sound_strength to 1.",
+                }),
             },
         }
 
     def load_lora(self, model: dict, lora: str, strength: float = 1.0, lora_path_override: str = "", skip_layers: str = "auto",
-                  first_step: int = 1, last_step: int = 0):
-        from .backend.lora import parse_layers
+                  first_step: int = 1, last_step: int = 0, sound_strength: str = "same"):
+        from .backend.lora import parse_layers, parse_sound_strength
 
         if str(skip_layers).strip().lower() not in ("", "auto", "none"):
             parse_layers(skip_layers)  # a typing mistake stops here, not after the text encoder
+        parse_sound_strength(sound_strength)
         lora_path = resolve_asset("lora", lora, lora_path_override)
         out = dict(model)
         out["loras"] = [*model.get("loras", []), {
             "path": lora_path, "strength": float(strength), "skip_layers": str(skip_layers),
             "first_step": int(first_step), "last_step": int(last_step),
+            "sound_strength": str(sound_strength),
         }]
         return (out,)
 
@@ -1034,9 +1051,9 @@ class MAGI2LoadModel:
                     "tooltip": "Only for the QTIP versions, when you make several videos in a row. The experts in RAM stay there, locked, after a video: "
                                "the next one starts sooner. That RAM is not free for other programs until you make a video with this off or restart ComfyUI.",
                 }),
-                "entropack_compute": (["BF16 (Exact)", "INT8 (Fast)", "INT8 (Compact E8)"], {
+                "entropack_compute": (["BF16 (Exact)", "INT8 (Fast)", "INT8 (Compact E8)", "FP8 (SM120 E8)", "Auto"], {
                     "default": "BF16 (Exact)", "advanced": True,
-                    "tooltip": "Only for EntroPack. How the experts are computed. BF16 (Exact) = 16 bit. INT8 (Fast) = experimental, RTX 40 and 50: this part took 15 % less time at 40,000 tokens and 33 % less at 115,000 on an RTX 5090, with a difference of about 1.3 %. INT8 (Compact E8) is experimental. It preserves the INT8 rounding while using smaller temporary weights on eligible cached slabs. Cold or unsupported slabs use INT8 (Fast). Cards without INT8 support use BF16.",
+                    "tooltip": "Only for EntroPack. How the experts are computed. BF16 (Exact) = 16 bit. INT8 (Fast) = experimental, RTX 40 and 50: this part took 15 % less time at 40,000 tokens and 33 % less at 115,000 on an RTX 5090, with a difference of about 1.3 %. INT8 (Compact E8) is experimental. It preserves the INT8 rounding while using smaller temporary weights on eligible cached slabs. Cold or unsupported slabs use INT8 (Fast). FP8 (SM120 E8) = experimental, RTX 50 / RTX PRO Blackwell and newer, only for EntroPack E8. WARNING: made for cards with a lot of VRAM, such as an RTX PRO 6000 (96 GB). It is faster only when most of the experts are in VRAM. With the experts in RAM it was about 50 % slower than INT8 (Fast), so with 32 GB or less use INT8 or Auto. Less exact: a difference of about 4 % against 1.3 %. Other cards use BF16. Auto = experimental: FP8 for the layers that are completely in VRAM and INT8 (Fast) for the rest, or the best that the card supports.",
                 }),
             },
         }
@@ -1181,8 +1198,7 @@ class MAGI2EmptyLatent:
                 raise ValueError("guide_audio needs a video: set seconds above 0.")
             from .backend.pipeline import encode_guide_audio
 
-            decoders = choices_for("audio_decoder")
-            ear = resolve_asset("audio_decoder", decoders[0] if decoders else "ear_vae")
+            ear = resolve_asset("audio_decoder", "auto")
             encoded_sound = encode_guide_audio(guide_audio, ear, find_magi2_code_dir())
         encoded_ff = None
         if first_frame is not None:
@@ -1231,7 +1247,7 @@ class MAGI2Sampler:
                 "seed": ("INT", {"default": 42, "min": 0, "max": 0xFFFFFFFF}),
                 "steps": ("INT", {"default": 8, "min": 1, "max": 32, "tooltip": "Without a LoRA we suggest 16: fast movement keeps its shape better. 8 takes half the time. With the DMD2 LoRA use 8."}),
                 "sampler_name": (_MAGI2_SAMPLERS, {"default": "unipc2_bh2_logsnr", "tooltip": "UniPC2 BH2 LogSNR is made for 8 steps or more. With few steps, such as 4, it can cause ghosting: use UniPC2 BH2 shifted or euler there. Keep magi2_shifted and disconnect SIGMAS."}),
-                "scheduler": (_MAGI2_SCHEDULERS, {"default": "magi2_shifted"}),
+                "scheduler": (_schedulers(), {"default": "magi2_shifted", "tooltip": "magi2_shifted is the official schedule and the one our LoRAs are made for. The others come from ComfyUI and your extensions."}),
                 "speed_mode": (_SPEED_MODES, {
                     "default": "Exact",
                     "tooltip": "Exact = full MoE; Balanced (1.5x) = Expert Reuse keeping Attention & Audio live; Fast/Turbo = residual step cache. These three are for the W4A8, Ternary and 2-bit models; EntroPack runs them as Exact. mHC Cache approximates middle layers on alternate steps. EntroPack only, Euler or UniPC2 BH2, one clip, Grow off, no LoRA. Quality may change.",
@@ -1481,13 +1497,13 @@ class MAGI2Decode:
             },
             "optional": {
                 "vae": ("VAE", {
-                    "tooltip": "Optional native VAE wire (leave unconnected to auto-detect TurboVAED + EAR_VAE).",
+                    "tooltip": "Optional native VAE wire (leave unconnected to take the MAGI-2 decoders).",
                 }),
-                "video_decoder": (["auto", *choices_for("video_decoder")], {
+                "video_decoder": (choices_for("video_decoder"), {
                     "default": "auto", "advanced": True,
                     "tooltip": "auto takes the small, fast decoder. Wan2.2_VAE.pth is the full one: slower, with cleaner small faces.",
                 }),
-                "audio_decoder": (["auto", *choices_for("audio_decoder")], {
+                "audio_decoder": (choices_for("audio_decoder"), {
                     "default": "auto", "advanced": True,
                 }),
                 "tile_size": ("INT", {
@@ -1511,17 +1527,8 @@ class MAGI2Decode:
         from .backend.pipeline import decode_samples
         from .backend.saved_clip import rescue
 
-        sel_vid = video_decoder
-        if not sel_vid or sel_vid == "auto":
-            avail_v = choices_for("video_decoder")
-            sel_vid = avail_v[0] if avail_v else "turbo_vae"
-        sel_aud = audio_decoder
-        if not sel_aud or sel_aud == "auto":
-            avail_a = choices_for("audio_decoder")
-            sel_aud = avail_a[0] if avail_a else "ear_vae"
-
-        vid_path = resolve_asset("video_decoder", sel_vid)
-        aud_path = resolve_asset("audio_decoder", sel_aud)
+        vid_path = resolve_asset("video_decoder", video_decoder or "auto")
+        aud_path = resolve_asset("audio_decoder", audio_decoder or "auto")
         with rescue(samples):
             return decode_samples(
                 samples, vid_path, aud_path,
@@ -1540,6 +1547,19 @@ class MAGI2Refiner:
         "overlapping spatial/temporal tiling for high resolutions and smaller GPUs. The sound stays the same. "
         "Without the one-step LoRA it takes several steps, as the official refiner does."
     )
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, refiner=None, one_step_lora=None):
+        """Accept a workflow that names the files with another folder, as long as they are there."""
+        from .backend import refiner as stage
+
+        for name in (refiner, one_step_lora):
+            if name and name != stage.NO_LORA:
+                try:
+                    stage.where(name)
+                except FileNotFoundError as exc:
+                    return str(exc)
+        return True
 
     @classmethod
     def INPUT_TYPES(cls):

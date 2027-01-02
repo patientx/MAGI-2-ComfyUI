@@ -269,6 +269,25 @@ Measured on an RTX 5090 with the real weights of EntroPack 1.7b and real tokens,
 
 This is only the part of the experts, not the whole video. The gain grows with the length and size of the video.
 
+## FP8 Experts (RTX 50 and newer)
+
+*Load Model* → Advanced → `entropack_compute` → `FP8 (SM120 E8)` is an experimental mode by [matlowai](https://github.com/alisson-anjos/MAGI-2-ComfyUI/pull/17). It decodes an EntroPack E8 file directly to FP8 and computes the experts in FP8. Other cards use BF16.
+
+It is meant for cards that hold most of the experts in VRAM. `Auto` chooses for every layer: FP8 when all its experts are in VRAM, INT8 (Fast) otherwise. The default is still BF16 (Exact).
+
+Time for the experts of one whole layer, RTX 5090, Per-Expert 3.4b, 15,900 tokens (640x352, 5 s), synthetic input. `Auto` also made one whole 4-step video on this card without running out of VRAM, but the disk was the limit there, so its speed in whole videos is not measured yet:
+
+| Mode | Experts in VRAM | Experts in RAM | Difference from BF16 |
+| --- | --- | --- | --- |
+| BF16 (Exact) | 133 ms | 158 ms | 0 |
+| INT8 (Fast) | 126 ms | 157 ms | 1.2 % |
+| FP8 (SM120 E8) | 108 ms | 243 ms | 3.8 to 3.9 % |
+| Auto | 107 ms | 159 ms | 3.8 % in VRAM, 1.2 % in RAM |
+
+On a 32 GB card most of this model is in RAM or on the disk, so FP8 alone is slower there than INT8.
+
+Compare a video with BF16 before you use it for final work.
+
 ## Audit Notes from `entropack 0.1.10`
 1. `convrot.py` builds a dense `256×256` matrix and runs `torch.matmul` (`O(N·G²)`).
 2. `quantize_rows` runs 2 passes with fixed `BLOCK_K=1024` (wastes 50% on `W_gate_up` `K=512`).

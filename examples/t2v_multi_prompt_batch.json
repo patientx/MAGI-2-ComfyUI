@@ -358,8 +358,8 @@
         "Node name for S&R": "MAGI2W4A8DecodeBatch"
       },
       "widgets_values": [
-        "turbo_vae",
-        "ear_vae",
+        "auto",
+        "auto",
         -1,
         ""
       ],

@@ -35,6 +35,12 @@ def set_limit(device: torch.device, gb: float) -> None:
     _LIMIT[str(device)] = float(gb)
 
 
+def over_limit(device: torch.device, more_gb: float) -> bool:
+    """Whether ``more_gb`` on top of what this program holds now goes past the limit of this video."""
+    limit = _LIMIT.get(str(device))
+    return device.type == "cuda" and limit is not None and torch.cuda.memory_reserved(device) / 2**30 + more_gb > limit
+
+
 def tidy(device: torch.device, wanted_gb: float) -> None:
     """Give unused blocks back when ``wanted_gb`` more would not fit. PyTorch and the allocator of ComfyUI both keep
     freed blocks, and after some layers these can fill the card although nobody needs them."""

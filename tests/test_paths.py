@@ -226,3 +226,69 @@ def test_every_published_model_file_is_in_the_list(root):
     found = paths.discover_models("model")
     assert sorted(found) == sorted(files)
     assert paths.resolve_asset("model", files[4]) == root / "sub" / files[4]
+
+
+@pytest.fixture
+def models(tmp_path, monkeypatch):
+    """ComfyUI's models folder with one file in each folder."""
+    monkeypatch.setattr(paths, "_folder_roots", lambda cats: [tmp_path / c for c in cats])
+    for name in ("diffusion_models/magi2_qtip_2bit", "vae/magi2_video_vae", "vae/flux_vae", "audio_vae/magi2_audio_vae", "audio_vae/other"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / f"{name}.safetensors").touch()
+    (tmp_path / "vae" / "Wan2.2_VAE.pth").touch()
+    return tmp_path
+
+
+def test_one_file_in_each_folder_is_enough(models):
+    """``auto`` and the names in older workflows all lead to the file that is there."""
+    for kind, file, old in (("video_decoder", "vae/magi2_video_vae", "turbo_vae"), ("audio_decoder", "audio_vae/magi2_audio_vae", "ear_vae")):
+        for name in ("auto", old, f"{file.split('/')[1]}.safetensors"):
+            assert name in paths.choices_for(kind)
+            assert paths.resolve_asset(kind, name) == models / f"{file}.safetensors"
+    assert "qtip_2bit_sharded" in paths.choices_for("model")
+    assert paths.resolve_asset("model", "qtip_2bit_sharded") == models / "diffusion_models/magi2_qtip_2bit.safetensors"
+
+
+def test_decoders_are_no_models_and_no_loras(models):
+    assert list(paths.discover_models("model")) == ["magi2_qtip_2bit.safetensors"]
+    for folder in ("magi2", "loras"):
+        (models / folder).mkdir()
+        for name in ("magi2_video_vae", "magi2_audio_vae"):
+            (models / folder / f"{name}.safetensors").touch()
+    assert list(paths.discover_models("model")) == ["magi2_qtip_2bit.safetensors"]
+    assert not paths.discover_models("lora")
+
+
+def test_folders_of_an_earlier_download_still_work(models):
+    for name in ("vae/magi2_video_vae", "audio_vae/magi2_audio_vae"):
+        (models / f"{name}.safetensors").unlink()
+    assert paths.resolve_asset("video_decoder", "auto") == models / "vae" / "Wan2.2_VAE.pth"
+    with pytest.raises(FileNotFoundError, match="models/audio_vae"):
+        paths.resolve_asset("audio_decoder", "auto")
+    for name in ("vae/turbo_vae/config.json", "vae/turbo_vae/model.safetensors", "vae/ear_vae/pretrained_weight/ear_vae_44k.pyt"):
+        (models / name).parent.mkdir(parents=True, exist_ok=True)
+        (models / name).touch()
+    assert paths.resolve_asset("video_decoder", "auto") == models / "vae" / "turbo_vae"
+    assert paths.resolve_asset("audio_decoder", "auto") == models / "vae" / "ear_vae"
+
+
+def test_the_download_has_no_subfolders(tmp_path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import download_models
+
+    plan = download_models._build_plan(tmp_path, True, "qtip2", "single", "auto", skip_te=False, skip_aux=False)
+    assert all(item["kind"] == "file" and "/" not in item["filename"] for item in plan)
+    assert {Path(item["local_dir"]).relative_to(tmp_path).as_posix() for item in plan} == {
+        "diffusion_models", "text_encoders", "vae", "audio_vae", "vae_approx"}
+
+
+def test_an_older_yaml_without_the_audio_folder(tmp_path, monkeypatch):
+    """Models on another disk, and an extra_model_paths.yaml that names vae but not audio_vae."""
+    comfy, disk = tmp_path / "ComfyUI", tmp_path / "disk"
+    monkeypatch.setattr(paths, "_folder_roots", lambda cats: [r / c for c in cats for r in ((disk, comfy) if c == "vae" else (comfy,))])
+    want = disk / "audio_vae" / "magi2_audio_vae.safetensors"
+    want.parent.mkdir(parents=True)
+    want.touch()
+    assert paths.resolve_asset("audio_decoder", "ear_vae") == want

@@ -49,22 +49,34 @@ Leave `vram_preset` at *Auto (Detect GPU)*. It keeps more room free for larger o
 
 ## Folders
 
-`download_models.py` puts everything here:
+One file in each folder, as for other models in ComfyUI. `download_models.py` puts everything here:
 
 ```text
 ComfyUI/models/
-├── diffusion_models/
-│   ├── qtip_2bit_sharded/                     the model, the whole folder
-│   └── audio_latent_stats.safetensors
-├── text_encoders/
-│   └── qwen3.5_27b_w4a8_int.safetensors       reads the prompt
-├── vae/
-│   ├── turbo_vae/                             makes the picture
-│   ├── ear_vae/                               makes the sound
-│   └── Wan2.2_VAE.pth                         only for pictures and references
-└── loras/
-    └── magi2_dmd2_v3_4-6step_WIP_g0042.safetensors   optional, for 6 to 8 steps
+├── diffusion_models/   magi2_qtip_2bit.safetensors           the model, or its folder qtip_2bit_sharded
+├── text_encoders/      qwen3.5_27b_w4a8_int.safetensors      reads the prompt
+├── vae/                magi2_video_vae.safetensors           makes the picture
+│                       Wan2.2_VAE.pth                        only for pictures and references
+├── audio_vae/          magi2_audio_vae.safetensors           makes the sound
+├── vae_approx/         lighttaew2_2_v2.safetensors           optional, a sharp preview
+├── loras/              magi2_dmd2_v3_4-6step_WIP_g0042.safetensors   optional, for 6 to 8 steps
+└── magi2-profiles/     anime_v2.safetensors and others       optional, experts profiles (styles)
 ```
+
+Every field of the nodes can stay on `auto`: the files are found by themselves.
+
+The model comes as one file or as a folder with the same model in parts of about 3.5 GB. A stopped download of the folder goes on where it was, so it is the default. For one file, add `--format single`.
+
+> **Changed in 0.2.40: one file in each ComfyUI folder.** You already have the files? **Keep them where they are.** Nothing to move or download again, and your saved workflows still open.
+>
+> For a new download, update the nodes first, then:
+>
+> | Before | Now |
+> | --- | --- |
+> | `vae/turbo_vae/` (folder) | `vae/magi2_video_vae.safetensors` |
+> | `vae/ear_vae/` (folder) | `audio_vae/magi2_audio_vae.safetensors` |
+> | `audio_latent_stats.safetensors` | not needed, it is inside the audio file |
+> | `text_encoders/Qwen3.5-27B/` (tokenizer) | not needed, it comes with the nodes |
 
 ## The model on another SSD
 
@@ -82,29 +94,34 @@ magi2_models:
     diffusion_models: diffusion_models
     text_encoders: text_encoders
     vae: vae
+    audio_vae: audio_vae
     vae_approx: vae_approx
     loras: loras
 ```
 
 Restart ComfyUI afterwards.
 
-Are all your files together in one folder, from an earlier download? That works too, no need to move them: write `magi2: .` in place of the five folder lines.
+Are all your files together in one folder, from an earlier download? That works too, no need to move them: write `magi2: .` in place of the six folder lines.
 
 ## Download by hand
 
 Run these in the `ComfyUI` folder.
 
 ```bash
-# The model
-hf download Alissonerdx/MAGI-2-ComfyUI --include "qtip_2bit_sharded/*" "audio_latent_stats.safetensors" --local-dir models/diffusion_models
+# The model, one file of 137 GB
+hf download Alissonerdx/MAGI-2-ComfyUI magi2_qtip_2bit.safetensors --local-dir models/diffusion_models
 
 # The text encoder. One file: its tokenizer comes with the node
 hf download Alissonerdx/MAGI-2-ComfyUI qwen3.5_27b_w4a8_int.safetensors --local-dir models/text_encoders
 
 # The decoders
-hf download sand-ai/MAGI-2-TurboVAED --local-dir models/vae/turbo_vae
-hf download earlab/EAR_VAE --include "pretrained_weight/ear_vae_44k.pyt" "*.json" "config/*" --local-dir models/vae/ear_vae
+hf download Alissonerdx/MAGI-2-ComfyUI magi2_video_vae.safetensors --local-dir models/vae
+hf download Alissonerdx/MAGI-2-ComfyUI magi2_audio_vae.safetensors --local-dir models/audio_vae
 hf download Wan-AI/Wan2.2-TI2V-5B Wan2.2_VAE.pth --local-dir models/vae
 ```
 
-For another version, replace `qtip_2bit_sharded` in the first command, for example with `qtip_15_mix_sharded`, `w4a8_sharded`, or `entropack_perexpert_2.2b_sharded`.
+Another version, or the model in parts? Name its folder instead, for example `qtip_15_mix_sharded`, `w4a8_sharded` or `entropack_perexpert_2.2b_sharded`:
+
+```bash
+hf download Alissonerdx/MAGI-2-ComfyUI --include "qtip_2bit_sharded/*" --local-dir models/diffusion_models
+```

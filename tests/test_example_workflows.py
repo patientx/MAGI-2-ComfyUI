@@ -70,8 +70,8 @@ def main() -> int:
 
     def example_refiner_choices(is_lora):
         items = list(orig_refiner_choices(is_lora))
-        if not is_lora and "magi2_refiner/magi2_refiner_int8_convrot.safetensors" not in items:
-            items.append("magi2_refiner/magi2_refiner_int8_convrot.safetensors")
+        if not is_lora and "magi2_refiner_int8_convrot.safetensors" not in items:
+            items.append("magi2_refiner_int8_convrot.safetensors")
         return items
 
     with patch.object(paths, "discover_models", example_files), patch.object(refiner_mod, "choices", example_refiner_choices):

@@ -117,7 +117,7 @@
     "class_type": "MAGI2Refiner",
     "_meta": {
       "title": "MAGI-2 · Refiner",
-      "refiner_url": "https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main/magi2_refiner",
+      "refiner_url": "https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main",
       "one_step_lora_url": "https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/loras/magi2_refiner_distill_1step_lora.safetensors?download=true"
     },
     "inputs": {
@@ -129,7 +129,7 @@
         "2",
         0
       ],
-      "refiner": "magi2_refiner/magi2_refiner_int8_convrot.safetensors",
+      "refiner": "magi2_refiner_int8_convrot.safetensors",
       "one_step_lora": "magi2_refiner_distill_1step_lora.safetensors",
       "size": "Trained size (about 2.1x)",
       "seed": 0,

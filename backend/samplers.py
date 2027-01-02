@@ -95,20 +95,24 @@ def build_video_sigmas(
     try:
         import comfy.model_sampling as cms  # type: ignore
         import comfy.samplers as cs  # type: ignore
-
+    except Exception:
+        cs = None
+    if cs is not None:
         class _FlowSampling(cms.ModelSamplingDiscreteFlow, cms.CONST):
             pass
 
         ms = _FlowSampling()
         ms.set_parameters(shift=float(video_shift), multiplier=1000.0)
-        sigmas = cs.calculate_sigmas(ms, scheduler, n).to(dtype=torch.float32, device="cpu")
-        if sigmas.numel() >= 2:
-            s_max = float(sigmas.max().item())
-            if s_max > 1.01:
-                sigmas = sigmas / s_max
-            return sigmas.clamp(0.0, 1.0).contiguous()
-    except Exception:
-        pass
+        try:
+            sigmas = torch.as_tensor(cs.calculate_sigmas(ms, scheduler, n)).to(dtype=torch.float32, device="cpu").flatten()
+        except Exception as exc:
+            raise ValueError(f"The scheduler {scheduler} does not work with MAGI-2 and {n} steps: {exc}") from exc
+        if sigmas.numel() < 2 or not bool(torch.isfinite(sigmas).all()):
+            raise ValueError(f"The scheduler {scheduler} gives no usable steps for MAGI-2 with {n} steps. Choose another one.")
+        s_max = float(sigmas.max().item())
+        if s_max > 1.01:
+            sigmas = sigmas / s_max
+        return sigmas.clamp(0.0, 1.0).contiguous()
 
     # Pure-PyTorch standalone fallbacks for CLI / test usage outside ComfyUI
     u = torch.linspace(1.0, 0.0, n + 1, dtype=torch.float32)
@@ -131,7 +135,7 @@ def build_video_sigmas(
         lin = torch.linspace(1.0, 0.5, n // 2 + 1, dtype=torch.float32)[:-1]
         quad = 0.5 * torch.linspace(1.0, 0.0, n - lin.numel() + 1, dtype=torch.float32).pow(2)
         return torch.cat([lin, quad])
-    return _shift_tensor(u, float(video_shift))
+    raise ValueError(f"The scheduler {scheduler} needs ComfyUI.")
 
 
 class _Magi2ConstFlowSampling:

@@ -314,21 +314,26 @@ class EAR_VAE(nn.Module):
 class AudioVAE:
     """εar-VAE between stereo 44.1 kHz waveforms and the normalized audio latents of MAGI-2.
 
-    ``model_dir`` is the εar-VAE release (``pretrained_weight/ear_vae_44k.pyt``); ``stats_path`` holds the
-    per-channel ``mean`` / ``std`` [64] of the latents.
+    ``weights`` is one file that also holds the per-channel mean and std [64] of the latents, or the
+    ``ear_vae_44k.pyt`` of the εar-VAE release with them in ``stats_path``.
     """
 
     sample_rate = 44100
 
-    def __init__(self, model_dir: str, stats_path: str, device: torch.device):
+    def __init__(self, weights: str, stats_path: str | None, device: torch.device):
         self.device = device
         self.vae = EAR_VAE()
         # Read on the host so the VAE leaves no transient allocation on the GPU before the transformer loads.
-        weights = os.path.join(model_dir, "pretrained_weight", "ear_vae_44k.pyt")
-        self.vae.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
+        if weights.endswith(".safetensors"):
+            state = load_tensors(weights)
+            stats = {"mean": state.pop("latent_mean"), "std": state.pop("latent_std")}
+        else:
+            state, stats = torch.load(weights, map_location="cpu", weights_only=False), {}
+        self.vae.load_state_dict(state)
         self.vae.to(device).eval().requires_grad_(False)
 
-        stats = load_tensors(stats_path)
+        if stats_path is not None:
+            stats = load_tensors(stats_path)
         self.mean = stats["mean"].float().to(device).view(1, -1, 1)
         self.std = stats["std"].float().to(device).view(1, -1, 1)
 

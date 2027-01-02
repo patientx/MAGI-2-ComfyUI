@@ -160,6 +160,7 @@ _MMAP_PROT_WRITE = 0x2
 _MMAP_MAP_PRIVATE = 0x02
 _MMAP_MAP_ANONYMOUS = 0x20
 _MMAP_MADV_HUGEPAGE = 14
+_MMAP_MADV_DONTFORK = 10
 _MMAP_MAP_FAILED = ctypes.c_void_p(-1).value
 _LINUX_PIN_LIBS: tuple | None | bool = None
 _LINUX_PIN_LOCK = threading.Lock()
@@ -313,6 +314,9 @@ def _alloc_exact_pinned_u8(nbytes: int, pin_memory: bool = True, *, populate: bo
                     torch.cuda.current_device()
                     err = int(cudart.cudaHostRegister(ctypes.c_void_p(ptr_int), ctypes.c_size_t(alloc_bytes), 0))
                     if err == 0:
+                        # When another extension forks this process, Linux copies locked memory at once. With 50 GB of
+                        # the model in RAM this fills the computer and the system ends ComfyUI. A child does not need it.
+                        libc.madvise(ctypes.c_void_p(ptr_int), ctypes.c_size_t(alloc_bytes), ctypes.c_int(_MMAP_MADV_DONTFORK))
                         owner = _MmapPinnedOwner(libc, cudart, ptr_int, alloc_bytes, registered=True)
                         arr = np.asarray(owner)
                         return torch.from_numpy(arr)[:need]
@@ -777,7 +781,8 @@ class _SingleSafetensors:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", UserWarning)
                     src = torch.frombuffer(self._mm, dtype=dtype, count=count, offset=offset).reshape(shape)
-                out.copy_(src)
+                with torch.inference_mode():  # ``out`` may come from another thread, and that mode belongs to one thread
+                    out.copy_(src)
                 return out
             out_u8 = out.view(-1).view(torch.uint8)[:nbytes]
             self._read_into_cpu(offset, nbytes, out_u8)

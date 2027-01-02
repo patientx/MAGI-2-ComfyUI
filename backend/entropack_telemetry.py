@@ -225,12 +225,29 @@ class EntroPackTelemetry:
             return "The first step is the slowest." if snap.step_idx <= 1 else ""
         waited = snap.ssd_ms / max(1.0, snap.total_ms) * 100.0
         if waited >= 20.0:
-            text = f"The card waited for the disk {waited:.0f}% of this step. A model with fewer bits or more RAM makes it faster."
+            text = f"The card waited for the disk {waited:.0f}% of this step. More RAM or a smaller model makes it faster."
+            if snap.step_idx > 1 and snap.ssd_bytes > 0:
+                saved = snap.ssd_ms / 1000.0 * min(1.0, 10 * 1024**3 / snap.ssd_bytes)
+                text += f" 10 GB more RAM for the model: about {saved:.1f} s less per step."
         elif self.tokens > 60000 and self.attention in ("Default", "Flash H8"):
-            text = "The card is the limit, and attention takes most of a long video. Try attention_backend Spark with spark_warmup Kitchen Attention."
+            text = "The card is the limit, and attention takes most of a long video. Try attention_backend Mamad Attention or Spark."
         else:
             text = "The card is the limit, not the disk. Fewer fps, a shorter or a smaller video make it faster."
         return ("The first step is the slowest, it also fills the RAM. " if snap.step_idx <= 1 else "") + text
+
+    def setting_tips(self) -> list[str]:
+        """Settings of the nodes that made our own videos faster, only when this video does not use them yet."""
+        tips = []
+        few_in_vram = self.vram_cache_bytes < 0.5 * self.moe_total_bytes
+        if self.supports_int8_tc and self.compute_mode.startswith("BF16"):
+            tips.append("entropack_compute INT8 (Fast): 13 % less time per step on an RTX 4090. About 1.3 % difference in the experts.")
+        elif self.compute_mode.startswith("FP8") and few_in_vram:
+            tips.append("entropack_compute INT8 (Fast): most experts are not in VRAM here, and then FP8 is slower.")
+        if self.attention == "Default" or (self.attention == "Flash H8" and self.supports_int8_tc):
+            tips.append("attention_backend Mamad Attention: with Default a step takes 2 to 3 times as long.")
+        elif self.attention == "Mamad Attention" and self.tokens > 60000:
+            tips.append("attention_backend Spark, 30 %: 25 % less time per step at 1280x720, 15 s. It reads only a part, so compare the video.")
+        return tips
 
     def build_live_payload(self, *, phase: str, layer_idx: int, step_idx: int) -> dict[str, Any]:
         snap = self.latest()
@@ -305,12 +322,20 @@ class EntroPackTelemetry:
         if not pts:
             return "[MAGI2-EntroPack Sim] No steps recorded yet."
         txt = render_ascii_report(self.steps, pts, total_steps=self.total_steps)
+        tip = self.tip(self.steps[-1]) if self.steps else ""
+        tips = ([tip] if tip else []) + (self.setting_tips() if len(self.steps) == 1 else [])
+        txt += "".join(f"\n  Tip: {t}" for t in tips)
         if save_svg_path is not None:
             p = Path(save_svg_path)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(render_svg_chart(self.steps, pts), encoding="utf-8")
             txt += f"\n[MAGI2-EntroPack Sim] SVG chart saved -> {p}"
         return txt
+
+
+# The experts of the published Per-Expert models, in bytes. Only these are suggested: at the same size they have less
+# error than the EntroPack models with the same bits for every expert.
+PER_EXPERT_BYTES = (("3.4b", 198.4e9), ("3b", 175.2e9), ("2.2b", 128.9e9), ("1.8b", 105.7e9))
 
 
 def simulate_speedups(
@@ -336,13 +361,12 @@ def simulate_speedups(
     pts = [_pt("Current (live)", cur_s, f"The card waited {wait_s:.1f}s for the disk")]
     if wait_s < 0.05 * cur_s:  # nothing to win there
         return pts
-    for bpp, name in ((2.3, "2.3b"), (2.0, "2b")):
-        if target_bpp > bpp + 0.1 and moe_total_bytes > 0 and snap.ssd_bytes > 0:
-            left = max(0.0, 1.0 - moe_total_bytes * (1.0 - bpp / target_bpp) / snap.ssd_bytes)
-            pts.append(_pt(f"EntroPack {name}", cur_s - wait_s * (1.0 - left), "A smaller model: less to read, less detail"))
-            break
+    smaller = [(name, size) for name, size in PER_EXPERT_BYTES if size < 0.95 * moe_total_bytes and float(name[:-1]) < target_bpp - 0.1]
+    for name, size in smaller[:2] if snap.ssd_bytes > 0 else ():
+        left = max(0.0, 1.0 - (moe_total_bytes - size) / snap.ssd_bytes)
+        pts.append(_pt(f"With Per-Expert {name}", cur_s - wait_s * (1.0 - left), "Estimate. A smaller model: less to read, less detail"))
     need = f" (needs about {moe_total_bytes / 1024**3:.0f} GB)" if moe_total_bytes > 0 else ""
-    pts.append(_pt("All experts in RAM", cur_s - wait_s, f"No waiting for the disk{need}"))
+    pts.append(_pt("With all experts in RAM", cur_s - wait_s, f"Estimate. No waiting for the disk{need}"))
     return pts[:1] + sorted(pts[1:], key=lambda p: -p.step_s)
 
 

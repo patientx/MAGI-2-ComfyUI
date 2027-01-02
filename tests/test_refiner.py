@@ -1,4 +1,5 @@
 """The refiner's block attention against the same thing written plainly, with a mask."""
+import pytest
 import torch
 from backend import refiner as R
 
@@ -468,3 +469,19 @@ def test_node_keeps_its_old_fields_in_place(monkeypatch):
                                         "steps", "guidance", "shift", "negative_prompt"]
     assert fields["required"]["one_step_lora"][0] == ["a.safetensors", "none"]   # the first one stays the default
     assert [fields["optional"][k][1]["default"] for k in ("steps", "guidance", "shift", "negative_prompt")] == [0, 0.0, 0.0, ""]
+
+
+def test_a_workflow_may_name_another_folder(tmp_path, monkeypatch):
+    """The file directly in diffusion_models, or in the folder magi2_refiner of an earlier download: both names open both."""
+    from backend import paths
+
+    monkeypatch.setattr(paths, "_folder_roots", lambda kinds: [tmp_path])
+    name = "magi2_refiner_int8_convrot.safetensors"
+    for place in (tmp_path / name, tmp_path / "magi2_refiner" / name):
+        place.parent.mkdir(exist_ok=True)
+        place.touch()
+        for asked in (name, f"magi2_refiner/{name}"):
+            assert R.where(asked) == str(place)
+        place.unlink()
+    with pytest.raises(FileNotFoundError, match="models/diffusion_models"):
+        R.where(name)

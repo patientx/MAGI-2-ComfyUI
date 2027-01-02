@@ -125,7 +125,8 @@
       "lora_path_override": "",
       "skip_layers": "auto",
       "first_step": 1,
-      "last_step": 0
+      "last_step": 0,
+      "sound_strength": "same"
     }
   }
 }

@@ -376,9 +376,10 @@ function createPanel(node) {
 
         const labelMap = {
             "Current (live)": "Now",
-            "EntroPack 2.3b": "2.3b",
-            "EntroPack 2b": "2b",
-            "All experts in RAM": "RAM",
+            "With Per-Expert 3b": "PE 3b",
+            "With Per-Expert 2.2b": "PE 2.2b",
+            "With Per-Expert 1.8b": "PE 1.8b",
+            "With all experts in RAM": "RAM",
         };
         const sims = data.sims || [];
         simPoints = [];
